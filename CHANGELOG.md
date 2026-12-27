@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.0.2] - 2026-12-27
+
+### Fixed
+
+- npm now selects the root English `README.md` for the package page. The
+  Russian documentation moved to `docs/README.ru.md` so npm's root README
+  detection cannot pick the localized file instead.
+
 ## [1.0.1] - 2026-12-27
 
 ### Documentation

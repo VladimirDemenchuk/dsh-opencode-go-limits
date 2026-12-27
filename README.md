@@ -2,7 +2,7 @@
 
 **OpenCode Go limits for DeepSeek Harness (DSH).** A small, native plugin that shows how much of your OpenCode Go subscription has been used in the rolling 5-hour, weekly and monthly windows, right in the DSH composer.
 
-[dsh-opencode-go-limits on npm](https://www.npmjs.com/package/dsh-opencode-go-limits) · Русская документация: [README.ru.md](README.ru.md)
+[dsh-opencode-go-limits on npm](https://www.npmjs.com/package/dsh-opencode-go-limits) · Русская документация: [docs/README.ru.md](docs/README.ru.md)
 
 ## What is dsh-opencode-go-limits?
 
