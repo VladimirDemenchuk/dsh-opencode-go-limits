@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+## [1.0.0] - 2026-12-27
+
+### Added
+
+- Initial public release.
+- Neutral composer indicator in the same visual style as DSH's built-in
+  activity and usage readouts.
+- Native-looking limits panel with 5-hour, weekly and monthly usage,
+  remaining share, progress bar, reset countdown and exact reset time.
+- Authenticated Host route that resolves the OpenCode API key from the DSH
+  credential store and keeps it out of the browser.
+- Automatic refresh once a minute while visible, manual refresh, loading,
+  stale-data and classified error states.
+- Russian and English interface, light and dark DSH themes, keyboard focus
+  handling and accessible labels.

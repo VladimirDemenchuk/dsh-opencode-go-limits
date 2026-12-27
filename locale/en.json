@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenCode Go limits",
+    "description": "Shows OpenCode Go subscription limits in a compact composer readout styled like DSH's built-in pills; click it to open a native-looking panel with 5-hour, weekly and monthly usage, remaining shares, reset countdowns and refresh. Uses the OpenCode API key already stored by DSH and never sends it to the browser."
+  }
+}

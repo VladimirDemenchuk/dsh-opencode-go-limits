@@ -1,0 +1,20 @@
+# OpenCode Go subscription limits monitor.
+#
+# One Host row registers an authenticated GET endpoint backed by the DSH
+# credential store, and one Client entry adds the compact indicator under the
+# composer. Optional overrides (copy only the fields you need):
+#
+# - id: opencode-go-limits
+#   name: 'dsh-opencode-go-limits'
+#   config:
+#     apiKeyRef: OPENCODE_API_KEY       # string, list of names, or omitted to try
+#                                      # OPENCODE_API_KEY then OPENCODE_GO_API_KEY
+#     quotaTtlSeconds: 30              # 5..300; browser polls once a minute
+#     requestTimeoutMs: 10000          # 2000..30000
+- insert:
+    - id: opencode-go-limits
+      name: 'dsh-opencode-go-limits'
+      config:
+        apiKeyRef: OPENCODE_API_KEY
+        quotaTtlSeconds: 30
+        requestTimeoutMs: 10000
