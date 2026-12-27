@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Documentation
+
+- Expanded the English README with a plain-language overview, an at-a-glance
+  table, installation steps, FAQ and search keywords.
+- Added more npm discovery keywords to the package manifest.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added

@@ -1,71 +1,124 @@
 # dsh-opencode-go-limits
 
-A small native [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) plugin for monitoring **OpenCode Go** subscription limits. It adds a compact indicator under the composer and a details panel painted with DSH's own design tokens, so it sits alongside the built-in readouts instead of looking like a separate dashboard. It does not change model routing, provider setup or chat history.
+**OpenCode Go limits for DeepSeek Harness (DSH).** A small, native plugin that shows how much of your OpenCode Go subscription has been used in the rolling 5-hour, weekly and monthly windows, right in the DSH composer.
 
-Русская документация: [README.ru.md](README.ru.md).
+[dsh-opencode-go-limits on npm](https://www.npmjs.com/package/dsh-opencode-go-limits) · Русская документация: [README.ru.md](README.ru.md)
+
+## What is dsh-opencode-go-limits?
+
+`dsh-opencode-go-limits` is a free, open-source DeepSeek Harness plugin for developers who use OpenCode Go models through DSH and want to keep an eye on their subscription limits without leaving the app or opening a separate dashboard.
+
+It adds a compact usage indicator under the chat composer and a click-to-open details panel. Both use the same fonts, spacing, colours and surface treatment as DSH's built-in readouts, so the plugin looks and feels like part of the application. Once installed, there is nothing to run and no model calls, prompts or tools are added.
+
+If you are searching for an **OpenCode Go usage monitor**, **OpenCode Go quota widget**, **OpenCode Go limit tracker** or a **DeepSeek Harness plugin for 5-hour, weekly and monthly limits**, this package is for you.
+
+## At a glance
+
+| | |
+|---|---|
+| **Package** | `dsh-opencode-go-limits` on npm |
+| **Works in** | DeepSeek Harness `0.4.x` — built and verified on `0.4.0-rc.1` |
+| **Shows** | Used share of the 5-hour (rolling), weekly and monthly OpenCode Go limits |
+| **Where** | A compact indicator below the composer, plus a detailed panel opened by clicking it |
+| **Data source** | The OpenCode Go usage API, called by the plugin's Host half |
+| **Credentials** | Read from the DSH credential store on the Host; never exposed to the browser |
+| **Refresh** | Automatic every minute while visible, plus a manual refresh button |
+| **Interface** | Russian and English; light and dark DSH themes; keyboard accessible |
+| **License** | MIT |
 
 ## Features
 
-- **A native-looking composer indicator:** transparent, borderless and typographically identical to DSH's built-in activity and usage readouts. It shows `Go · 5h 2% · wk 8% · mo 0%` (localized in Russian as `Go · 5ч 2% · нед. 8% · мес. 0%`); each percentage is the used share of that window.
-- **Click for details:** a panel using DSH's menu surface, blur, elevation, heading rule and compact progress bars. Each window shows used percent, remaining share, a bar, reset countdown and exact reset time in local time.
-- **Automatic and manual refresh:** once a minute while the tab is visible, and immediately on return to a tab when the interval has elapsed. The header button forces a refresh.
-- **Clear states:** loading, missing key, rejected key, timeout, OpenCode error and unexpected response shape. After a transient failure following a successful load, the last values remain visible with a stale notice in the panel and a neutral `stale` marker in the indicator.
-- **Accessible controls:** focus moves into the panel on open, `Tab` stays inside it, `Escape` closes it and returns focus to the indicator. Buttons have labels and progress bars expose `progressbar` semantics.
-- **Russian and English UI**, light and dark DSH themes.
+- **OpenCode Go limits at a glance.** The composer indicator shows all three windows in one quiet line, for example `Go · 5h 2% · wk 8% · mo 0%` (in Russian: `Go · 5ч 2% · нед. 8% · мес. 0%`). Each value is the percentage of that window already used.
+- **Styled like native DSH.** The indicator matches DSH's built-in activity and usage pills: transparent, borderless, same text colour, spacing and hover state. The panel reuses the native menu surface, elevation, heading rule and compact progress bars instead of introducing a separate design language.
+- **A detailed quota panel.** For every window you see used percent, remaining share, a progress bar, reset countdown and the exact reset time in your local timezone. A status label in the header summarises the account as OK, close to the limit, exhausted, stale or without data.
+- **Automatic and manual refresh.** The browser polls once a minute while the tab is visible, catches up when you return to a tab, and lets you force a refresh from the panel header.
+- **Useful failure states.** Missing key, rejected key, OpenCode errors, timeouts and unexpected responses each get a plain explanation with a retry action. If a refresh fails after a successful load, the last snapshot stays visible and is clearly marked as stale.
+- **Keyboard and screen-reader friendly.** Focus moves into the panel when it opens, `Tab` stays inside it, and `Escape` closes it and returns focus to the trigger. Buttons and progress bars carry accessible labels.
+- **No build step and no dependencies.** The Host half is plain ES modules; the browser half borrows React from DSH's module table and uses DSH's public slot, locale and WebServer APIs.
 
 ## Requirements
 
-- DeepSeek Harness `0.4.x` (built and verified on `0.4.0-rc.1`; the manifest declares `engines.dsh: ^0.4.0-rc.1`).
-- An OpenCode Go API key in the DSH credential store. The plugin looks up `OPENCODE_API_KEY` first, then `OPENCODE_GO_API_KEY`. If OpenCode Go is already configured in DSH, the key is normally already stored; otherwise add it in DSH model settings.
+- **DeepSeek Harness `0.4.x`**, tested on `0.4.0-rc.1`. The manifest declares `engines.dsh: ^0.4.0-rc.1`.
+- **An OpenCode Go API key in the DSH credential store.** The plugin looks for `OPENCODE_API_KEY` first, then `OPENCODE_GO_API_KEY`. If you already use OpenCode Go in DSH, the key is normally already saved; otherwise add it in the DSH model settings.
 
-## Installation
+## Install
 
-From the DSH interface:
+### From the DSH interface
 
-1. Open **Plugins → Add plugin**.
+1. Open **Plugins → Add plugin** in DeepSeek Harness.
 2. Enter `dsh-opencode-go-limits` and install it.
-3. Make sure it is enabled on the **Plugins** page.
+3. Make sure the plugin is enabled on the **Plugins** page.
 
-From the command line (use your active profile, for example `desktop`):
+### From the command line
+
+Use your active DSH profile (the desktop profile is `desktop`):
 
 ```sh
 dsh plugin --profile desktop add dsh-opencode-go-limits
 ```
 
-Refresh the DSH page if the indicator does not appear immediately. Disabling or removing the plugin removes both the indicator and its API route.
+If the indicator does not appear immediately, refresh the DSH page. Disabling or removing the plugin removes both the indicator and its authenticated API route.
 
-## Where to look
+## Where to find it
 
-Open any chat: the indicator appears in the row below the composer card, after the built-in readouts. Click it to open the limits panel; `Escape`, clicking the indicator again, or clicking outside closes it.
+Open any chat in DSH. The indicator sits in the row below the composer card, after the built-in readouts. Click it to open the limits panel. Press `Escape`, click the indicator again or click outside the panel to close it.
+
+The plugin does not add a separate sidebar page or replace any built-in control.
 
 ## Configuration
 
-Every option has a working default. To override values, add `config` to the plugin row in your profile's `cordis.patch.yml`:
+Every option has a working default. To override a value, add `config` to the plugin row in your profile's `cordis.patch.yml`:
 
 ```yaml
 - id: opencode-go-limits
   name: dsh-opencode-go-limits
   config:
-    apiKeyRef: OPENCODE_API_KEY   # one name or an array of credential names
-    quotaTtlSeconds: 30           # Host cache, 5..300 seconds
-    requestTimeoutMs: 10000       # upstream timeout, 2000..30000 ms
+    apiKeyRef: OPENCODE_API_KEY   # one credential name or an array of names
+    quotaTtlSeconds: 30           # Host-side cache, 5..300 seconds
+    requestTimeoutMs: 10000       # upstream request timeout, 2000..30000 ms
 ```
 
-When `apiKeyRef` is omitted, `OPENCODE_API_KEY` and `OPENCODE_GO_API_KEY` are tried in that order. Set it to your own credential name if your key is stored under a different reference.
+If `apiKeyRef` is omitted, the plugin tries `OPENCODE_API_KEY`, then `OPENCODE_GO_API_KEY`. Set it to your own reference if your key is stored under a different name.
+
+## Privacy and security
+
+- The API key is read on the Host through DSH's `credentials` service for each upstream request. It never enters the browser, a response body, a URL, a session log or plugin configuration.
+- The browser calls only the plugin's own same-origin route, `GET /opencode-go-limits/api/usage`. That route uses the WebServer's default `auth: 'required'` admission, so it is available only inside an authenticated DSH browser session.
+- The Host makes HTTPS requests only to `https://opencode.ai`: `GET /inference/go/v1/usage` first, with `GET /zen/go/v1/usage` as a fallback if the first route returns 404/405 or an unrecognized shape. Redirects are refused so the bearer token cannot be forwarded elsewhere.
+- Usage responses are cached in Host memory (30 seconds by default) and shared between tabs. A manual refresh bypasses the cache at most once every 2.5 seconds.
+- No analytics, telemetry or remote configuration is sent to the plugin author. The only network calls are the OpenCode usage requests described above.
 
 ## How it works
 
-- The Host half registers an authenticated `GET /opencode-go-limits/api/usage` route and reads the API key from DSH's `credentials` service for each upstream request. The browser receives only a sanitized usage snapshot; the key never appears in a response, URL, session log or plugin config.
-- The route uses the WebServer's default `auth: 'required'` admission, so it is reachable only through DSH's authenticated, same-origin browser session.
-- Upstream requests go only to `https://opencode.ai`: `GET /inference/go/v1/usage` first, with `GET /zen/go/v1/usage` as a fallback when the first returns 404/405 or an unrecognized shape. Redirects are refused so the bearer token cannot be forwarded elsewhere.
-- Responses are cached in Host memory (30 seconds by default) and shared across tabs. A manual refresh bypasses the cache at most once every 2.5 seconds.
+The plugin has two halves:
 
-## Limitations
+1. **Host half (`index.js`).** Resolves the OpenCode Go credential, calls the OpenCode usage endpoint, normalizes the three limit windows, serves a sanitized JSON snapshot from an authenticated route and caches successful responses.
+2. **Browser half (`client.js`).** Registers one entry in the `conversation.composer.dock` slot, loads the snapshot from the Host route, renders the compact indicator and optionally portals a details dialog with reset countdowns.
 
-- Tracks one active key/account; there is no multi-key pool or automatic account switching.
-- Displays the percentages returned by OpenCode. It does not convert them to dollars or know the subscription plan.
-- API latency and the 30-second cache mean values can lag real usage by a few seconds.
-- Nothing is persisted to disk: after a DSH restart the first request fetches fresh data.
+The Host never logs the key, and the browser never computes or caches credentials. The snapshot contains only percentages, reset timestamps, status strings and the name of the credential reference in use.
+
+## FAQ
+
+**Is this an OpenCode Go model provider or gateway?**  
+No. It does not add models, proxy requests or change your provider route. It only monitors the limits of the OpenCode Go key you already use in DSH.
+
+**Does it show remaining money, token counts or request counts?**  
+No. OpenCode's usage API returns percentages for the three windows, and the plugin displays those percentages plus remaining share and reset times. It does not convert them to dollars or request counts.
+
+**Which OpenCode Go plans does it support?**  
+The plugin reads the percentages returned for your API key and does not depend on a plan setting. It works with any OpenCode Go key or plan that can call the same usage endpoint, including Go, Go Plus and member keys on Go Teams.
+
+**Can I monitor several accounts or keys?**  
+Not in this version. It monitors the one key resolved through `apiKeyRef` (or the default lookup order). Key pools and automatic account switching are intentionally out of scope.
+
+**Why does the panel say the data is stale?**  
+OpenCode could not be reached during a refresh, so the last successful snapshot is kept and marked stale. The panel shows the age of the data and the reason; use the refresh button or wait for the next automatic poll.
+
+**Why is the indicator missing or showing “limits unavailable”?**  
+Check that the plugin is enabled and that the Host can reach `opencode.ai`. If the key is missing, add it in DSH model settings or set `apiKeyRef` to the stored credential name. The panel's error message names the exact problem for missing, rejected and timed-out credentials.
+
+**Does it add model calls or token overhead?**  
+No. It adds no prompt sections, tools or model requests. The only outgoing traffic is the usage GET request.
 
 ## Development
 
@@ -76,7 +129,11 @@ node --test test/host.test.mjs
 npm pack --dry-run
 ```
 
-There are no dependencies or build step. The Host half is plain ESM; the browser half borrows React from the Host module table and registers through DSH's public slot and locale APIs.
+The unit tests cover usage normalization, configuration parsing, endpoint fallback, caching, stale snapshots and credential error handling without calling the network.
+
+## Keywords
+
+DeepSeek Harness plugin · DSH plugin · OpenCode Go limits · OpenCode Go quota · OpenCode Go usage monitor · OpenCode Go limit tracker · OpenCode Go subscription limits · 5-hour weekly monthly quota · OpenCode Go usage widget · DeepSeek Harness OpenCode Go · DSH composer indicator · DSH quota panel · subscription usage indicator
 
 ## License
 

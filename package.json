@@ -45,9 +45,14 @@
     "dsh-plugin",
     "opencode",
     "opencode-go",
+    "opencode-go-limits",
+    "opencode-go-quota",
+    "opencode-go-usage",
     "usage-limits",
+    "usage-monitor",
     "quota",
-    "subscription"
+    "subscription",
+    "subscription-limits"
   ],
   "publishConfig": {
     "access": "public"
