@@ -7,6 +7,8 @@
  * included in a response, URL, or log.
  */
 
+import { createHash } from 'node:crypto';
+
 export const inject = ['credentials'];
 
 const API_PREFIX = '/opencode-go-limits/api';
@@ -29,6 +31,7 @@ const STALE_ON_FAILURE = new Set([
 ]);
 
 function clampedNumber(value, fallback, min, max) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 }
@@ -90,12 +93,9 @@ export function normalizeUsage(body) {
     if (!Number.isFinite(percent)) percent = null;
     else percent = Math.min(100, Math.max(0, percent));
 
-    let status = 'ok';
-    let hasStatus = false;
-    if (typeof raw.status === 'string' && raw.status.trim() !== '') {
-      status = raw.status.trim();
-      hasStatus = true;
-    }
+    // Never pass arbitrary upstream text through to the browser.
+    const status = typeof raw.status === 'string' ? raw.status.trim() : '';
+    const hasStatus = status === 'ok' || status === 'rate-limited';
 
     let resetsAt = null;
     if (typeof raw.resetsAt === 'string') {
@@ -107,7 +107,7 @@ export function normalizeUsage(body) {
       windows[key] = null;
       continue;
     }
-    windows[key] = { status, percent, resetsAt };
+    windows[key] = { status: hasStatus ? status : 'ok', percent, resetsAt };
     recognized = true;
   }
   return recognized ? windows : null;
@@ -125,8 +125,8 @@ async function readBodyText(response, maxBytes) {
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        try { await reader.cancel(); } catch { /* already closed */ }
-        throw new Error('response-too-large');
+        void reader.cancel().catch(() => {});
+        throw new RangeError('response-too-large');
       }
       text += decoder.decode(value, { stream: true });
     }
@@ -137,8 +137,12 @@ async function readBodyText(response, maxBytes) {
   }
 }
 
-function cancelBody(response) {
-  try { void response.body?.cancel?.(); } catch { /* ignore */ }
+async function cancelBody(response) {
+  try { await response.body?.cancel(); } catch { /* already closed */ }
+}
+
+function isTimeout(error, signal) {
+  return signal.aborted || error?.name === 'TimeoutError' || error?.name === 'AbortError';
 }
 
 /**
@@ -152,9 +156,9 @@ function cancelBody(response) {
  * @returns {Promise<object>} classified result, never containing the key.
  */
 export async function requestUsageWithKey(key, settings, fetchImpl = fetch) {
+  const signal = AbortSignal.timeout(settings.requestTimeoutMs);
   let lastFailure = { code: 'unavailable' };
-  for (let index = 0; index < USAGE_PATHS.length; index += 1) {
-    const path = USAGE_PATHS[index];
+  for (const path of USAGE_PATHS) {
     let response;
     try {
       response = await fetchImpl(`${UPSTREAM_ORIGIN}${path}`, {
@@ -165,38 +169,33 @@ export async function requestUsageWithKey(key, settings, fetchImpl = fetch) {
           authorization: `Bearer ${key}`,
           'user-agent': USER_AGENT,
         },
-        signal: AbortSignal.timeout(settings.requestTimeoutMs),
+        signal,
       });
     } catch (error) {
-      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-        return { ok: false, code: 'timeout' };
-      }
-      return { ok: false, code: 'network-error' };
+      return { ok: false, code: isTimeout(error, signal) ? 'timeout' : 'network-error' };
     }
 
-    if (response.status === 401 || response.status === 403) {
-      cancelBody(response);
-      return { ok: false, code: 'key-rejected', upstreamStatus: response.status };
-    }
-    if (response.status === 429) {
-      cancelBody(response);
-      return { ok: false, code: 'rate-limited', upstreamStatus: 429 };
-    }
-    if (response.status === 404 || response.status === 405) {
-      cancelBody(response);
-      lastFailure = { code: 'unavailable', upstreamStatus: response.status };
-      continue;
-    }
     if (!response.ok) {
-      cancelBody(response);
-      return { ok: false, code: 'upstream-error', upstreamStatus: response.status };
+      void cancelBody(response);
+      const { status } = response;
+      if (status === 404 || status === 405) {
+        lastFailure = { code: 'unavailable', upstreamStatus: status };
+        continue;
+      }
+      const code = status === 401 || status === 403 ? 'key-rejected'
+        : status === 429 ? 'rate-limited' : 'upstream-error';
+      return { ok: false, code, upstreamStatus: status };
     }
 
     let body;
     try {
       const text = await readBodyText(response, MAX_BODY_BYTES);
       body = text === '' ? null : JSON.parse(text);
-    } catch {
+    } catch (error) {
+      if (isTimeout(error, signal)) return { ok: false, code: 'timeout' };
+      if (!(error instanceof SyntaxError || error instanceof RangeError)) {
+        return { ok: false, code: 'network-error' };
+      }
       lastFailure = { code: 'invalid-response' };
       continue;
     }
@@ -210,13 +209,14 @@ export async function requestUsageWithKey(key, settings, fetchImpl = fetch) {
   return { ok: false, ...lastFailure };
 }
 
-function jsonResponse(status, body) {
-  return new Response(JSON.stringify(body), {
+function jsonResponse(status, body, headers = {}) {
+  return new Response(body === null ? null : JSON.stringify(body), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
+      ...headers,
     },
   });
 }
@@ -231,11 +231,9 @@ function jsonResponse(status, body) {
  * @returns {{handle: (request: Request) => Promise<Response>}} route handler.
  */
 export function createRuntime(ctx, settings, fetchImpl = fetch) {
-  let lastOutcome = null;
-  let lastSuccess = null;
-  let lastAttemptAt = 0;
-  let lastForceAt = 0;
-  let inflight = null;
+  // Retain a fingerprint, never the key. Each in-flight request writes only
+  // into its own cache, even when the credential changes before it finishes.
+  let activeCache = null;
 
   async function resolveKey() {
     let credentials;
@@ -259,99 +257,81 @@ export function createRuntime(ctx, settings, fetchImpl = fetch) {
     return null;
   }
 
-  async function perform() {
-    const credential = await resolveKey();
-    if (credential === null) {
-      lastSuccess = null;
-      return {
-        ok: false,
-        stale: false,
-        code: 'missing-key',
-        upstreamStatus: null,
-        keyRef: null,
-        refs: settings.apiKeyRefs.slice(),
-        fetchedAt: null,
-        windows: null,
-      };
-    }
+  function failure(code, keyRef = null, upstreamStatus = null) {
+    return {
+      ok: false, stale: false, code, upstreamStatus, keyRef,
+      refs: settings.apiKeyRefs.slice(), fetchedAt: null, windows: null,
+    };
+  }
 
+  async function perform(credential, cache) {
     const result = await requestUsageWithKey(credential.key, settings, fetchImpl);
     if (result.ok) {
-      const fetchedAt = Date.now();
-      lastSuccess = {
+      cache.lastSuccess = {
         ok: true,
         stale: false,
         code: null,
         upstreamStatus: null,
         keyRef: credential.ref,
         endpoint: result.endpoint,
-        fetchedAt,
+        fetchedAt: Date.now(),
         windows: result.windows,
       };
-      return { ...lastSuccess };
+      return cache.lastSuccess;
     }
-
-    if (result.code === 'key-rejected') lastSuccess = null;
-    if (STALE_ON_FAILURE.has(result.code) && lastSuccess !== null) {
+    if (result.code === 'key-rejected') cache.lastSuccess = null;
+    if (STALE_ON_FAILURE.has(result.code) && cache.lastSuccess !== null) {
       return {
-        ...lastSuccess,
+        ...cache.lastSuccess,
         stale: true,
         code: result.code,
         upstreamStatus: result.upstreamStatus ?? null,
       };
     }
-    return {
-      ok: false,
-      stale: false,
-      code: result.code,
-      upstreamStatus: result.upstreamStatus ?? null,
-      keyRef: credential.ref,
-      refs: settings.apiKeyRefs.slice(),
-      fetchedAt: null,
-      windows: null,
-    };
+    return failure(result.code, credential.ref, result.upstreamStatus);
   }
 
-  function present(outcome) {
-    return { ...outcome, checkedAt: Date.now() };
+  function expiry(outcome) {
+    const now = Date.now();
+    let expiresAt = now + settings.quotaTtlMs;
+    // A cached result cannot describe the next quota window. Past resets
+    // and failed attempts must still respect the TTL to avoid retry loops.
+    if (outcome.ok && !outcome.stale) {
+      for (const window of Object.values(outcome.windows)) {
+        const reset = Date.parse(window?.resetsAt);
+        if (reset > now) expiresAt = Math.min(expiresAt, reset);
+      }
+    }
+    return expiresAt;
   }
 
   async function readUsage(force) {
-    if (inflight !== null) return inflight;
-    const now = Date.now();
-    if (!force && lastOutcome !== null && now - lastAttemptAt < settings.quotaTtlMs) {
-      return present(lastOutcome);
+    const credential = await resolveKey();
+    if (credential === null) {
+      activeCache = null;
+      return failure('missing-key');
     }
-    if (force && lastOutcome !== null && now - lastForceAt < FORCE_COOLDOWN_MS) {
-      return present(lastOutcome);
-    }
-    if (force) lastForceAt = now;
 
-    const run = (async () => {
-      let outcome;
-      try {
-        outcome = await perform();
-      } catch {
-        outcome = {
-          ok: false,
-          stale: false,
-          code: 'internal-error',
-          upstreamStatus: null,
-          keyRef: null,
-          refs: settings.apiKeyRefs.slice(),
-          fetchedAt: null,
-          windows: null,
-        };
-      }
-      lastOutcome = outcome;
-      lastAttemptAt = Date.now();
-      return present(outcome);
-    })();
-    inflight = run;
+    const fingerprint = createHash('sha256').update(credential.key).digest('hex');
+    if (activeCache?.fingerprint !== fingerprint || activeCache.ref !== credential.ref) {
+      activeCache = {
+        fingerprint, ref: credential.ref, outcome: null, lastSuccess: null,
+        expiresAt: 0, forceAfter: 0, inflight: null,
+      };
+    }
+    const cache = activeCache;
+    if (cache.inflight) return cache.inflight;
+    const now = Date.now();
+    if (cache.outcome && now < (force ? cache.forceAfter : cache.expiresAt)) return cache.outcome;
+    if (force) cache.forceAfter = now + FORCE_COOLDOWN_MS;
+
+    cache.inflight = perform(credential, cache);
     try {
-      return await run;
+      cache.outcome = await cache.inflight;
+      cache.expiresAt = expiry(cache.outcome);
+      return cache.outcome;
     } finally {
-      if (inflight === run) inflight = null;
+      cache.inflight = null;
     }
   }
 
@@ -365,9 +345,18 @@ export function createRuntime(ctx, settings, fetchImpl = fetch) {
     if (url.pathname !== USAGE_ROUTE && url.pathname !== `${USAGE_ROUTE}/`) {
       return jsonResponse(404, { ok: false, stale: false, code: 'not-found', windows: null, fetchedAt: null });
     }
+    if (request.method === 'HEAD') return jsonResponse(200, null);
+    if (request.method !== 'GET') {
+      return jsonResponse(405, { ok: false, stale: false, code: 'method-not-allowed', windows: null, fetchedAt: null }, { allow: 'GET, HEAD' });
+    }
     const force = url.searchParams.get('refresh') === '1';
-    const outcome = await readUsage(force);
-    return jsonResponse(200, outcome);
+    let outcome;
+    try {
+      outcome = await readUsage(force);
+    } catch {
+      outcome = failure('internal-error');
+    }
+    return jsonResponse(200, { ...outcome, checkedAt: Date.now() });
   }
 
   return { handle };

@@ -1,8 +1,16 @@
 {
   "name": "dsh-opencode-go-limits",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "OpenCode Go subscription limits monitor for DeepSeek Harness: a native 5-hour, weekly and monthly quota pill and panel.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VladimirDemenchuk/dsh-opencode-go-limits.git"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && node --check client.js && npm test"
+  },
   "main": "index.js",
   "exports": {
     ".": "./index.js",
@@ -57,5 +65,11 @@
   "publishConfig": {
     "access": "public"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "yaml": "^2.9.1"
+  }
 }

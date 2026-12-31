@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import {
   createRuntime,
   normalizeUsage,
@@ -124,7 +126,8 @@ function runtimeFixture({ key = 'secret-key', fetchImpl }) {
   return { runtime: createRuntime(ctx, settings, fetchImpl), resolveCalls };
 }
 
-test('createRuntime caches successful snapshots and refreshes after the TTL', async () => {
+test('createRuntime caches successful snapshots and refreshes after the TTL', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
@@ -142,13 +145,14 @@ test('createRuntime caches successful snapshots and refreshes after the TTL', as
   assert.equal(second.ok, true);
   assert.equal(calls, 1, 'a fresh in-memory snapshot must not call upstream again');
 
-  await new Promise(resolve => setTimeout(resolve, 12));
+  t.mock.timers.tick(5);
   const third = await (await runtime.handle(new Request('http://local/opencode-go-limits/api/usage'))).json();
   assert.equal(third.ok, true);
   assert.equal(calls, 2);
 });
 
-test('createRuntime keeps the last good snapshot as stale on a transient upstream failure', async () => {
+test('createRuntime keeps the last good snapshot as stale on a transient upstream failure', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
@@ -157,7 +161,7 @@ test('createRuntime keeps the last good snapshot as stale on a transient upstrea
   const { runtime } = runtimeFixture({ fetchImpl });
   const first = await (await runtime.handle(new Request('http://local/opencode-go-limits/api/usage'))).json();
   assert.equal(first.ok, true);
-  await new Promise(resolve => setTimeout(resolve, 12));
+  t.mock.timers.tick(5);
   const stale = await (await runtime.handle(new Request('http://local/opencode-go-limits/api/usage'))).json();
   assert.equal(stale.ok, true);
   assert.equal(stale.stale, true);
@@ -192,4 +196,166 @@ test('handle serves only the usage route and rejects unknown paths', async () =>
   assert.equal(unknown.status, 404);
   const body = await unknown.json();
   assert.equal(body.code, 'not-found');
+});
+
+async function snapshot(runtime, force = false) {
+  const url = 'http://local/opencode-go-limits/api/usage' + (force ? '?refresh=1' : '');
+  const response = await runtime.handle(new Request(url));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  return response.json();
+}
+
+test('the shipped DSH patch finds a Go-only credential and respects explicit overrides', async () => {
+  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'));
+  const row = patch[0].insert.find(entry => entry.name === 'dsh-opencode-go-limits');
+  const calls = [];
+  const credentials = { resolve(ref) {
+    calls.push(ref);
+    if (ref === 'OPENCODE_GO_API_KEY') return { value: 'go-only' };
+  } };
+  const runtime = createRuntime({ credentials }, resolveSettings(row.config), async () => jsonResponse(SAMPLE));
+  assert.equal((await snapshot(runtime)).keyRef, 'OPENCODE_GO_API_KEY');
+  assert.deepEqual(calls, ['OPENCODE_API_KEY', 'OPENCODE_GO_API_KEY']);
+  const explicit = createRuntime({ credentials }, resolveSettings({ apiKeyRef: 'OPENCODE_API_KEY' }));
+  assert.equal((await snapshot(explicit)).code, 'missing-key');
+});
+
+test('a replaced or removed key never reuses cached or stale data, even during cooldown', async () => {
+  let key = 'first';
+  const credentials = { resolve: () => key && { value: key } };
+  const runtime = createRuntime({ credentials }, resolveSettings(), async (_, init) =>
+    init.headers.authorization === 'Bearer first' ? jsonResponse(SAMPLE) : jsonResponse({}, 503));
+  assert.equal((await snapshot(runtime, true)).ok, true);
+  key = 'second';
+  const failed = await snapshot(runtime);
+  assert.equal(failed.code, 'upstream-error');
+  assert.equal(failed.windows, null);
+  key = null;
+  assert.equal((await snapshot(runtime, true)).code, 'missing-key');
+  key = 'first';
+  assert.equal((await snapshot(runtime)).ok, true);
+  key = 'third';
+  assert.equal((await snapshot(runtime, true)).windows, null);
+});
+
+test('a late response for a previous key cannot overwrite the current snapshot', async () => {
+  let key = 'old';
+  const credentials = { resolve: () => ({ value: key }) };
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const runtime = createRuntime({ credentials }, resolveSettings(), async (_, init) => {
+    if (init.headers.authorization === 'Bearer old') {
+      started.resolve();
+      return pending.promise;
+    }
+    return jsonResponse({ usage: { rolling: { percent: 42 } } });
+  });
+  const old = snapshot(runtime);
+  await started.promise;
+  key = 'new';
+  const current = snapshot(runtime);
+  pending.resolve(jsonResponse(SAMPLE));
+  assert.equal((await current).windows.rolling.percent, 42);
+  await old;
+  assert.equal((await snapshot(runtime)).windows.rolling.percent, 42);
+});
+
+test('a rejected key clears the last good snapshot before the next transient error', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const replies = [jsonResponse(SAMPLE), jsonResponse({}, 403), jsonResponse({}, 503)];
+  const { runtime } = runtimeFixture({ fetchImpl: async () => replies.shift() });
+  assert.equal((await snapshot(runtime)).ok, true);
+  assert.equal((await snapshot(runtime, true)).code, 'key-rejected');
+  t.mock.timers.tick(5);
+  const failed = await snapshot(runtime);
+  assert.equal(failed.code, 'upstream-error');
+  assert.equal(failed.windows, null);
+});
+
+test('an interrupted body reports a network error and a failed cancellation preserves the status', async () => {
+  const interrupted = await requestUsageWithKey('key', resolveSettings(), async () =>
+    new Response(new ReadableStream({ start(c) { c.error(new TypeError('connection closed')); } })));
+  assert.equal(interrupted.code, 'network-error');
+  const cancelled = await requestUsageWithKey('key', resolveSettings(), async () =>
+    new Response(new ReadableStream({ cancel() { throw new Error('already closed'); } }), { status: 429 }));
+  assert.equal(cancelled.code, 'rate-limited');
+});
+
+test('concurrent refreshes share one request and the cooldown expires after 2.5 seconds', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let calls = 0;
+  const { runtime } = runtimeFixture({ fetchImpl: async () => { calls++; return jsonResponse(SAMPLE); } });
+  await Promise.all([snapshot(runtime, true), snapshot(runtime, true), snapshot(runtime)]);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(2499);
+  await snapshot(runtime, true);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(1);
+  await snapshot(runtime, true);
+  assert.equal(calls, 2);
+});
+
+test('a window reset expires the cache early, without retrying each read after a failure', async t => {
+  const reset = Date.parse(SAMPLE.usage.rolling.resetsAt);
+  t.mock.timers.enable({ apis: ['Date'], now: reset - 1000 });
+  let calls = 0;
+  const runtime = createRuntime({ credentials: { resolve: () => ({ value: 'test' }) } },
+    resolveSettings(), async () => ++calls === 1 ? jsonResponse(SAMPLE) : jsonResponse({}, 503));
+  assert.equal((await snapshot(runtime)).stale, false);
+  t.mock.timers.tick(1000);
+  assert.equal((await snapshot(runtime)).stale, true);
+  assert.equal((await snapshot(runtime)).stale, true);
+  assert.equal(calls, 2);
+});
+
+test('only known status codes are forwarded and malformed values cannot fake exhaustion', () => {
+  const windows = normalizeUsage({ usage: {
+    rolling: { status: 'untrusted message', percent: 20 },
+    weekly: { status: 'untrusted message' },
+    monthly: { status: 'rate-limited' },
+  } });
+  assert.equal(windows.rolling.status, 'ok');
+  assert.equal(windows.weekly, null);
+  assert.equal(windows.monthly.status, 'rate-limited');
+});
+
+test('invalid settings use defaults, including null, booleans and empty strings', () => {
+  for (const invalid of [null, false, ' ', [], {}, 'bad']) {
+    assert.deepEqual(resolveSettings({ quotaTtlSeconds: invalid, requestTimeoutMs: invalid }), resolveSettings());
+  }
+});
+
+test('a timeout while reading the body is not retried as malformed JSON', async () => {
+  let calls = 0;
+  const result = await requestUsageWithKey('key', resolveSettings(), async () => {
+    calls++;
+    return new Response(new ReadableStream({
+      start(controller) { controller.error(new DOMException('timeout', 'TimeoutError')); },
+    }));
+  });
+  assert.deepEqual(result, { ok: false, code: 'timeout' });
+  assert.equal(calls, 1);
+});
+
+test('both endpoints share a single timeout budget, including malformed and oversized replies', async () => {
+  const signals = [];
+  const result = await requestUsageWithKey('key', resolveSettings(), async (_, init) => {
+    signals.push(init.signal);
+    return new Response(signals.length === 1 ? '{' : ' '.repeat(256 * 1024 + 1));
+  });
+  assert.deepEqual(result, { ok: false, code: 'invalid-response' });
+  assert.equal(signals.length, 2);
+  assert.equal(signals[0], signals[1]);
+});
+
+test('only GET requests can trigger a lookup, and HEAD returns headers without a body', async () => {
+  const { runtime, resolveCalls } = runtimeFixture({ fetchImpl: async () => jsonResponse(SAMPLE) });
+  const response = await runtime.handle(new Request('http://local/opencode-go-limits/api/usage?refresh=1', { method: 'POST' }));
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get('allow'), 'GET, HEAD');
+  const head = await runtime.handle(new Request('http://local/opencode-go-limits/api/usage', { method: 'HEAD' }));
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  assert.deepEqual(resolveCalls, []);
 });

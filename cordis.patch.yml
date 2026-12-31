@@ -14,7 +14,3 @@
 - insert:
     - id: opencode-go-limits
       name: 'dsh-opencode-go-limits'
-      config:
-        apiKeyRef: OPENCODE_API_KEY
-        quotaTtlSeconds: 30
-        requestTimeoutMs: 10000

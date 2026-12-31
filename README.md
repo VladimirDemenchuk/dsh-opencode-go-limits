@@ -2,7 +2,7 @@
 
 **OpenCode Go limits for DeepSeek Harness (DSH).** A small, native plugin that shows how much of your OpenCode Go subscription has been used in the rolling 5-hour, weekly and monthly windows, right in the DSH composer.
 
-[dsh-opencode-go-limits on npm](https://www.npmjs.com/package/dsh-opencode-go-limits) · Русская документация: [docs/README.ru.md](docs/README.ru.md)
+[npm](https://www.npmjs.com/package/dsh-opencode-go-limits) · [GitHub](https://github.com/VladimirDemenchuk/dsh-opencode-go-limits) · [Русская документация](https://github.com/VladimirDemenchuk/dsh-opencode-go-limits/blob/main/docs/README.ru.md)
 
 ## What is dsh-opencode-go-limits?
 
@@ -31,10 +31,10 @@ If you are searching for an **OpenCode Go usage monitor**, **OpenCode Go quota w
 - **OpenCode Go limits at a glance.** The composer indicator shows all three windows in one quiet line, for example `Go · 5h 2% · wk 8% · mo 0%` (in Russian: `Go · 5ч 2% · нед. 8% · мес. 0%`). Each value is the percentage of that window already used.
 - **Styled like native DSH.** The indicator matches DSH's built-in activity and usage pills: transparent, borderless, same text colour, spacing and hover state. The panel reuses the native menu surface, elevation, heading rule and compact progress bars instead of introducing a separate design language.
 - **A detailed quota panel.** For every window you see used percent, remaining share, a progress bar, reset countdown and the exact reset time in your local timezone. A status label in the header summarises the account as OK, close to the limit, exhausted, stale or without data.
-- **Automatic and manual refresh.** The browser polls once a minute while the tab is visible, catches up when you return to a tab, and lets you force a refresh from the panel header.
-- **Useful failure states.** Missing key, rejected key, OpenCode errors, timeouts and unexpected responses each get a plain explanation with a retry action. If a refresh fails after a successful load, the last snapshot stays visible and is clearly marked as stale.
+- **Automatic and manual refresh.** The browser checks once a minute while visible and at the next reported reset, whichever comes first. It catches up when you return. You can also refresh from the panel header.
+- **Useful failure states.** The panel distinguishes an invalid key (401) from a key without Go access (403). During a temporary outage the last known values for the same key stay visible with a stale warning.
 - **Keyboard and screen-reader friendly.** Focus moves into the panel when it opens, `Tab` stays inside it, and `Escape` closes it and returns focus to the trigger. Buttons and progress bars carry accessible labels.
-- **No build step and no dependencies.** The Host half is plain ES modules; the browser half borrows React from DSH's module table and uses DSH's public slot, locale and WebServer APIs.
+- **No build step or runtime dependencies.** The Host uses plain ES modules. The browser uses React from DSH and the public slot, locale and WebServer APIs.
 
 ## Requirements
 
@@ -75,17 +75,17 @@ Every option has a working default. To override a value, add `config` to the plu
   config:
     apiKeyRef: OPENCODE_API_KEY   # one credential name or an array of names
     quotaTtlSeconds: 30           # Host-side cache, 5..300 seconds
-    requestTimeoutMs: 10000       # upstream request timeout, 2000..30000 ms
+    requestTimeoutMs: 10000       # total timeout including fallback, 2000..30000 ms
 ```
 
-If `apiKeyRef` is omitted, the plugin tries `OPENCODE_API_KEY`, then `OPENCODE_GO_API_KEY`. Set it to your own reference if your key is stored under a different name.
+Omit `apiKeyRef` to check `OPENCODE_API_KEY` and then `OPENCODE_GO_API_KEY`. The plugin uses the first non-empty entry. It stops if OpenCode rejects that key. To select a specific entry, set `apiKeyRef` to its **name**. Never paste an API key here.
 
 ## Privacy and security
 
 - The API key is read on the Host through DSH's `credentials` service for each upstream request. It never enters the browser, a response body, a URL, a session log or plugin configuration.
 - The browser calls only the plugin's own same-origin route, `GET /opencode-go-limits/api/usage`. That route uses the WebServer's default `auth: 'required'` admission, so it is available only inside an authenticated DSH browser session.
 - The Host makes HTTPS requests only to `https://opencode.ai`: `GET /inference/go/v1/usage` first, with `GET /zen/go/v1/usage` as a fallback if the first route returns 404/405 or an unrecognized shape. Redirects are refused so the bearer token cannot be forwarded elsewhere.
-- Usage responses are cached in Host memory (30 seconds by default) and shared between tabs. A manual refresh bypasses the cache at most once every 2.5 seconds.
+- Tabs share an in-memory cache for the active credential (30 seconds by default). The Host compares the credential name and an in-memory fingerprint on every read. Changing or removing the key discards its cache. A reported reset ends the cache period early. Manual refresh can bypass the cache once every 2.5 seconds.
 - No analytics, telemetry or remote configuration is sent to the plugin author. The only network calls are the OpenCode usage requests described above.
 
 ## How it works
@@ -122,14 +122,15 @@ No. It adds no prompt sections, tools or model requests. The only outgoing traff
 
 ## Development
 
+Use Node.js 24 or newer for development.
+
 ```sh
-node --check index.js
-node --check client.js
-node --test test/host.test.mjs
+npm ci
+npm run check
 npm pack --dry-run
 ```
 
-The unit tests cover usage normalization, configuration parsing, endpoint fallback, caching, stale snapshots and credential error handling without calling the network.
+The checks cover the shipped DSH patch, credential changes, endpoint fallback, caching, reset times and network failures. The client tests mount the actual React component in a simulated DOM and exercise both languages, keyboard focus, polling and recovery. All tests use simulated responses and require no account or API key.
 
 ## Keywords
 

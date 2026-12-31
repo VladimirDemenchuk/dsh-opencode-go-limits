@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.0.3] - 2026-12-31
+
+### Fixed
+
+- The default installation now checks `OPENCODE_GO_API_KEY` when
+  `OPENCODE_API_KEY` is missing. Explicit credential names still take priority.
+- Changing or removing a key invalidates cached usage, including stale data
+  and pending requests. A rejected key clears its last good snapshot.
+- Visible panels refresh at quota resets. Hidden tabs defer polling until
+  they return. The countdown updates when the panel opens.
+- The primary and fallback endpoints share one timeout. Slow response bodies
+  and interrupted downloads no longer trigger an unnecessary second request.
+- The panel distinguishes 401 from 403, preserves fractional percentages and
+  avoids announcing successful updates when a manual refresh fails.
+
+### Development
+
+- Added offline Host and React tests, a reproducible test setup and a GitHub
+  repository link in the npm manifest. No new runtime dependencies.
+
 ## [1.0.2] - 2026-12-27
 
 ### Fixed

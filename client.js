@@ -19,6 +19,8 @@ window.__ModuleLoader__.load({
     const NS = 'opencode-go-limits';
     const API_USAGE = '/opencode-go-limits/api/usage';
     const POLL_MS = 60000;
+    // The Host allows up to 30 seconds for the entire OpenCode request.
+    const HOST_TIMEOUT_MS = 35000;
     const CLOCK_TICK_MS = 30000;
     const WINDOWS = ['rolling', 'weekly', 'monthly'];
 
@@ -44,7 +46,7 @@ window.__ModuleLoader__.load({
       'panel.usedShort': 'used',
       'panel.remaining': 'Remaining {percent}%',
       'panel.resetIn': 'Resets in {time}',
-      'panel.resetSoon': 'Resets any moment',
+      'panel.resetSoon': 'Waiting for updated limits',
       'panel.resetUnknown': 'Reset time unavailable',
       'panel.updated': 'Updated: {time}',
       'panel.autoRefresh': 'Auto-refresh every minute',
@@ -68,6 +70,8 @@ window.__ModuleLoader__.load({
       'error.missingKey.body': 'The DSH credential store has no active key for {refs}. Add your OpenCode Go key in model settings or set apiKeyRef to another stored name.',
       'error.keyRejected.title': 'OpenCode rejected the key',
       'error.keyRejected.body': 'Check your OpenCode Go key in DSH settings. The API replied with status {status}.',
+      'error.noAccess.title': 'This key cannot access OpenCode Go',
+      'error.noAccess.body': 'Check the Go subscription and workspace for this key. The API returned 403.',
       'error.rateLimited.title': 'OpenCode is temporarily rate limiting requests',
       'error.rateLimited.body': 'The service replied with status 429. Try again in a minute.',
       'error.upstream.title': 'OpenCode returned an error {status}',
@@ -106,7 +110,7 @@ window.__ModuleLoader__.load({
       'panel.usedShort': 'использовано',
       'panel.remaining': 'Осталось {percent}%',
       'panel.resetIn': 'Сброс через {time}',
-      'panel.resetSoon': 'Сброс вот-вот',
+      'panel.resetSoon': 'Ждём обновления лимитов',
       'panel.resetUnknown': 'Время сброса не указано',
       'panel.updated': 'Обновлено: {time}',
       'panel.autoRefresh': 'Автообновление раз в минуту',
@@ -130,6 +134,8 @@ window.__ModuleLoader__.load({
       'error.missingKey.body': 'В хранилище DSH нет действующего ключа для {refs}. Добавьте ключ OpenCode Go в настройках моделей или укажите имя другой записи в параметре apiKeyRef.',
       'error.keyRejected.title': 'OpenCode отклонил ключ',
       'error.keyRejected.body': 'Проверьте ключ OpenCode Go в настройках DSH. API ответил кодом {status}.',
+      'error.noAccess.title': 'У ключа нет доступа к OpenCode Go',
+      'error.noAccess.body': 'Проверьте подписку Go и рабочее пространство, к которому относится ключ. API вернул код 403.',
       'error.rateLimited.title': 'OpenCode временно ограничил запросы',
       'error.rateLimited.body': 'Сервис ответил кодом 429. Повторите обновление через минуту.',
       'error.upstream.title': 'OpenCode вернул ошибку {status}',
@@ -238,10 +244,17 @@ window.__ModuleLoader__.load({
       };
     }
 
+    const percentFormats = {
+      en: new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }),
+      ru: new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }),
+    };
+
     function formatPercent(value, lang) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-      const digits = value > 0 && value < 1 ? 2 : Number.isInteger(value) ? 0 : 1;
-      return new Intl.NumberFormat(lang === 'ru' ? 'ru-RU' : 'en-US', { maximumFractionDigits: digits }).format(value);
+      const format = percentFormats[lang].format;
+      if (value > 0 && value < 0.01) return `<${format(0.01)}`;
+      if (value < 100 && value > 99.99) return `>${format(99.99)}`;
+      return format(value);
     }
 
     function formatCountdown(diffMs, lang) {
@@ -285,7 +298,7 @@ window.__ModuleLoader__.load({
 
     function toneOf(entry) {
       if (entry === null || entry === undefined) return 'idle';
-      if (typeof entry.status === 'string' && entry.status !== 'ok') return 'error';
+      if (entry.status === 'rate-limited') return 'error';
       if (typeof entry.percent !== 'number' || !Number.isFinite(entry.percent)) return 'idle';
       if (entry.percent >= 100) return 'error';
       if (entry.percent >= 80) return 'warn';
@@ -316,6 +329,7 @@ window.__ModuleLoader__.load({
         case 'missing-key':
           return { title: tr('error.missingKey.title'), body: tr('error.missingKey.body', { refs }) };
         case 'key-rejected':
+          if (status === 403) return { title: tr('error.noAccess.title'), body: tr('error.noAccess.body') };
           return { title: tr('error.keyRejected.title'), body: tr('error.keyRejected.body', { status }) };
         case 'rate-limited':
           return { title: tr('error.rateLimited.title'), body: tr('error.rateLimited.body') };
@@ -346,13 +360,13 @@ window.__ModuleLoader__.load({
         }
         return data.stale === true ? { kind: 'stale', data } : { kind: 'ok', data };
       }
-      if (data && data.ok === false) return { kind: 'error', error: data };
       if (state.transportError) {
         return {
           kind: 'error',
           error: { ok: false, stale: false, code: 'host-unreachable', upstreamStatus: state.httpStatus ?? null, windows: null, fetchedAt: null },
         };
       }
+      if (data && data.ok === false) return { kind: 'error', error: data };
       return { kind: 'loading' };
     }
 
@@ -368,96 +382,112 @@ window.__ModuleLoader__.load({
       return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
     }
 
-    function useNow() {
-      const [now, setNow] = React.useState(() => Date.now());
+    function useNow(open) {
+      const [, tick] = React.useReducer(n => n + 1, 0);
       React.useEffect(() => {
-        const id = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
-        return () => clearInterval(id);
-      }, []);
-      return now;
+        if (!open) return;
+        const id = setInterval(tick, CLOCK_TICK_MS);
+        document.addEventListener('visibilitychange', tick);
+        return () => {
+          clearInterval(id);
+          document.removeEventListener('visibilitychange', tick);
+        };
+      }, [open]);
+      return Date.now();
+    }
+
+    function nextPollAt(data) {
+      const now = Date.now();
+      let next = now + POLL_MS;
+      if (data?.ok && !data.stale) {
+        for (const key of WINDOWS) {
+          const reset = Date.parse(data.windows[key]?.resetsAt);
+          if (reset > now) next = Math.min(next, reset);
+        }
+      }
+      return next;
+    }
+
+    function isSnapshot(data) {
+      if (data?.ok === false) return typeof data.code === 'string';
+      if (data?.ok !== true || !Number.isFinite(data.fetchedAt)
+        || !Number.isFinite(new Date(data.fetchedAt).getTime())) return false;
+      const entries = WINDOWS.map(key => data.windows?.[key]).filter(entry => entry != null);
+      return entries.length > 0 && entries.every(entry =>
+        (entry.status === 'ok' || entry.status === 'rate-limited')
+        && (entry.percent === null || (Number.isFinite(entry.percent) && entry.percent >= 0 && entry.percent <= 100)));
     }
 
     function useUsage() {
       const [state, setState] = React.useState({
-        data: null,
-        busy: true,
-        manualBusy: false,
-        manualCompletedAt: null,
-        transportError: null,
-        httpStatus: null,
-        receivedAt: 0,
+        data: null, busy: false, manualBusy: false, manualCompletedAt: null,
+        transportError: false, httpStatus: null, nextPollAt: 0,
       });
-      const stateRef = React.useRef(state);
-      stateRef.current = state;
-      const aliveRef = React.useRef(false);
-      const seqRef = React.useRef(0);
-      const loadingRef = React.useRef(false);
+      const pending = React.useRef(null);
 
       const load = React.useCallback(async (force) => {
-        if (loadingRef.current) return;
-        loadingRef.current = true;
-        const seq = ++seqRef.current;
-        setState(previous => ({ ...previous, busy: true, ...(force ? { manualBusy: true } : {}) }));
+        if (pending.current) return;
+        const controller = new AbortController();
+        pending.current = controller;
+        const timeout = setTimeout(() => controller.abort(), HOST_TIMEOUT_MS);
+        setState(previous => ({ ...previous, busy: true, manualBusy: force }));
+        let status = null;
+        let data = null;
         try {
           const response = await fetch(`${API_USAGE}${force ? '?refresh=1' : ''}`, {
             method: 'GET',
             credentials: 'same-origin',
             cache: 'no-store',
             headers: { accept: 'application/json' },
-            signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(15000)
-              : undefined,
+            signal: controller.signal,
           });
-          let payload = null;
-          try { payload = await response.json(); } catch { payload = null; }
-          if (!aliveRef.current || seq !== seqRef.current) return;
-          if (payload !== null && typeof payload === 'object' && typeof payload.ok === 'boolean') {
-            setState(previous => ({
-              data: payload,
-              busy: false,
-              manualBusy: false,
-              manualCompletedAt: previous.manualBusy ? Date.now() : previous.manualCompletedAt,
-              transportError: null,
-              httpStatus: response.status,
-              receivedAt: Date.now(),
-            }));
-          } else {
-            setState(previous => ({
-              ...previous,
-              busy: false,
-              manualBusy: false,
-              transportError: `http-${response.status}`,
-              httpStatus: response.status,
-            }));
+          status = response.status;
+          if (response.ok) {
+            const payload = await response.json();
+            if (isSnapshot(payload)) data = payload;
           }
         } catch {
-          if (!aliveRef.current || seq !== seqRef.current) return;
-          setState(previous => ({ ...previous, busy: false, manualBusy: false, transportError: 'network', httpStatus: null }));
+          // A network error, an abort or invalid JSON all mean the Host failed.
         } finally {
-          if (seq === seqRef.current) loadingRef.current = false;
+          clearTimeout(timeout);
         }
+        if (pending.current !== controller) return;
+        pending.current = null;
+        const next = nextPollAt(data);
+        setState(previous => ({
+          // Never keep a previous user's usage after losing DSH admission.
+          data: data ?? (status === 401 || status === 403 ? null : previous.data),
+          busy: false,
+          manualBusy: false,
+          manualCompletedAt: force && data?.ok && !data.stale ? data.fetchedAt : null,
+          transportError: data === null,
+          httpStatus: status,
+          nextPollAt: next,
+        }));
+      }, []);
+
+      React.useEffect(() => () => {
+        pending.current?.abort();
+        pending.current = null;
       }, []);
 
       React.useEffect(() => {
-        aliveRef.current = true;
-        void load(false);
-        const timer = setInterval(() => {
-          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void load(false);
-        }, POLL_MS);
-        const onVisibility = () => {
-          if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
-          const last = stateRef.current.receivedAt || 0;
-          if (Date.now() - last >= POLL_MS - 1000) void load(false);
+        if (state.busy) return;
+        let timer;
+        const schedule = () => {
+          clearTimeout(timer);
+          if (document.visibilityState === 'hidden') return;
+          const delay = state.nextPollAt - Date.now();
+          if (delay <= 0) void load(false);
+          else timer = setTimeout(() => void load(false), delay);
         };
-        document.addEventListener('visibilitychange', onVisibility);
+        document.addEventListener('visibilitychange', schedule);
+        schedule();
         return () => {
-          aliveRef.current = false;
-          seqRef.current += 1;
-          loadingRef.current = false;
-          clearInterval(timer);
-          document.removeEventListener('visibilitychange', onVisibility);
+          clearTimeout(timer);
+          document.removeEventListener('visibilitychange', schedule);
         };
-      }, [load]);
+      }, [load, state.busy, state.nextPollAt]);
 
       const refresh = React.useCallback(() => { void load(true); }, [load]);
       return { ...state, refresh };
@@ -685,9 +715,9 @@ window.__ModuleLoader__.load({
         : null;
       const percentText = percent === null ? '—' : `${formatPercent(percent, lang)}%`;
       const remaining = percent === null ? null : Math.max(0, 100 - percent);
-      const limitReached = (entry && typeof entry.status === 'string' && entry.status !== 'ok') || (percent !== null && percent >= 100);
+      const limitReached = tone === 'error';
       const remainingText = limitReached
-        ? (entry && entry.status !== 'ok' && entry.status !== 'rate-limited' ? entry.status : tr('status.rateLimited'))
+        ? tr('status.rateLimited')
         : remaining === null ? '—' : tr('panel.remaining', { percent: formatPercent(remaining, lang) });
       const percentClass = cx(
         'ogm-percent',
@@ -720,7 +750,7 @@ window.__ModuleLoader__.load({
         h('div', {
           className: barClass, role: 'progressbar', 'aria-label': tr(`window.${key}.full`),
           'aria-valuemin': 0, 'aria-valuemax': 100,
-          ...(percent === null ? {} : { 'aria-valuenow': Math.round(percent) }),
+          ...(percent === null ? {} : { 'aria-valuenow': percent }),
           'aria-valuetext': percentText,
         }, h('div', { className: 'ogm-barFill', style: { width: `${percent ?? 0}%` } })),
         h('div', { className: 'ogm-windowFoot' },
@@ -780,8 +810,8 @@ window.__ModuleLoader__.load({
       const dict = lang === 'ru' ? RU : EN;
       const tr = makeTranslator(props.t, dict);
       const usage = useUsage();
-      const now = useNow();
       const [open, setOpen] = React.useState(false);
+      const now = useNow(open);
       const rootRef = React.useRef(null);
       const buttonRef = React.useRef(null);
       const panelRef = React.useRef(null);
